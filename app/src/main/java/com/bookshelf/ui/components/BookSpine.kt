@@ -7,7 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -308,24 +308,54 @@ private fun FrontFacingBook(
     var coverAspect by remember(book.id, coverUrl) {
         mutableFloatStateOf((fallbackWidth.value / height.value).coerceIn(0.55f, 0.82f))
     }
-    // Visible page-edge thickness scales with actual thicknessCm or page count.
+    // Visible top page-block depth scales with actual thicknessCm or page count.
     val pages = (book.pages ?: 320).coerceIn(64, 1200)
-    val pageEdgeWidth = (book.thicknessCm?.coerceIn(0.6f, 12f)?.let { it * 2.4f }
-        ?: (4f + ((pages - 64) / 1136f) * 6f)).coerceIn(3.5f, 14f).dp * scale
+    val pageEdgeHeight = (book.thicknessCm?.coerceIn(0.6f, 12f)?.let { it * 2.2f }
+        ?: (4f + ((pages - 64) / 1136f) * 5.5f)).coerceIn(3.5f, 12f).dp * scale
+    val coverWidth = (height.value * coverAspect).dp
 
-    Row(
+    Column(
         modifier = modifier
-            .height(height)
+            .width(coverWidth)
             .shadow(6.dp, RoundedCornerShape(3.dp))
-            .clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 3.dp, bottomEnd = 3.dp))
+            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
             .clickable(onClick = onClick),
-        verticalAlignment = Alignment.Bottom,
     ) {
+        // Visible cream page-block along the TOP of the book (perspective top edge)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(pageEdgeHeight)
+                .padding(horizontal = 2.dp),
+        ) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFCBBBA0),
+                        Color(0xFFF6EEDC),
+                        Color(0xFFE7DAC0),
+                        Color(0xFFD6C7A8),
+                    ),
+                ),
+            )
+            // Subtle horizontal page-leaf lines across the top edge
+            val lineCount = 3
+            for (i in 1..lineCount) {
+                val y = size.height * (i.toFloat() / (lineCount + 1))
+                drawLine(
+                    color = Color(0x458A785B),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 0.7f,
+                )
+            }
+        }
+
         // Front cover matching the image's actual aspect ratio
         Box(
             modifier = Modifier
-                .fillMaxHeight()
-                .aspectRatio(coverAspect)
+                .fillMaxWidth()
+                .height(height)
                 .background(spineColor),
         ) {
             if (coverUrl != null) {
@@ -372,36 +402,6 @@ private fun FrontFacingBook(
                         ),
                     ),
             )
-        }
-
-        // Visible cream page-block on the right edge of the book
-        Canvas(
-            modifier = Modifier
-                .width(pageEdgeWidth)
-                .fillMaxHeight()
-                .padding(vertical = 2.dp),
-        ) {
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFFD6C7A8),
-                        Color(0xFFF6EEDC),
-                        Color(0xFFE7DAC0),
-                        Color(0xFFCBBBA0),
-                    ),
-                ),
-            )
-            // Subtle vertical page-leaf lines
-            val lineCount = 4
-            for (i in 1..lineCount) {
-                val x = size.width * (i.toFloat() / (lineCount + 1))
-                drawLine(
-                    color = Color(0x408A785B),
-                    start = Offset(x, 0f),
-                    end = Offset(x, size.height),
-                    strokeWidth = 0.7f,
-                )
-            }
         }
     }
 }
