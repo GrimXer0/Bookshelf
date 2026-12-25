@@ -426,16 +426,22 @@ fun HomeScreen(
                                         )
                                     }
 
-                                    // Render every item at its exact horizontal offsetXdp on this shelf
-                                    shelfItems.forEach { item ->
+                                    // Render books first (zIndex 1f), then decorations in front (zIndex 5f)
+                                    val layeredItems = shelfItems.sortedBy {
+                                        if (it is ShelfItem.BookItem) 0 else 1
+                                    }
+                                    layeredItems.forEach { item ->
                                         val xDp = resolvedPositions[item.shelfId] ?: 16f
+                                        val itemZ = if (item is ShelfItem.DecoItem) 5f else 1f
                                         DraggableShelfItem(
                                             item = item,
                                             scale = roomSettings.bookScale,
                                             boundsMap = boundsMap,
                                             isDragging = dragItem?.shelfId == item.shelfId,
                                             isHoverTarget = false,
-                                            modifier = Modifier.offset(x = xDp.dp),
+                                            modifier = Modifier
+                                                .zIndex(itemZ)
+                                                .offset(x = xDp.dp),
                                             onDragStart = { pointer ->
                                                 dragItem = item
                                                 dragPointer = pointer
@@ -454,10 +460,25 @@ fun HomeScreen(
                                                     val rawXdp = (itemLeftPx - shelfRect.left) / density.density
                                                     val shelfWidthDp = shelfRect.width / density.density
                                                     val itemWidthDp = estimatedItemWidthDp(item, roomSettings.bookScale)
-                                                    dropTargetXdp = rawXdp.coerceIn(
+                                                    val clampedX = rawXdp.coerceIn(
                                                         8f,
                                                         (shelfWidthDp - itemWidthDp - 8f).coerceAtLeast(8f),
                                                     )
+                                                    dropTargetXdp = if (item is ShelfItem.BookItem) {
+                                                        val targetShelfItems = displayShelves.getOrNull(targetShelf).orEmpty()
+                                                        val targetPositions = resolveShelfPositions(targetShelfItems, roomSettings.bookScale)
+                                                        snapBookNextToNeighbors(
+                                                            rawX = clampedX,
+                                                            draggedWidth = itemWidthDp,
+                                                            draggedId = item.shelfId,
+                                                            shelfItems = targetShelfItems,
+                                                            positions = targetPositions,
+                                                            scale = roomSettings.bookScale,
+                                                            shelfWidthDp = shelfWidthDp,
+                                                        )
+                                                    } else {
+                                                        clampedX
+                                                    }
                                                 } else {
                                                     dropTargetXdp = null
                                                 }
@@ -907,6 +928,62 @@ private fun TabItem(
                 .background(if (selected) TabUnderline else TabInactiveText.copy(alpha = 0f)),
         )
     }
+}
+
+/**
+ * Magnetically snaps a dragged book flush against a neighboring book's left or
+ * right edge when dragged near or overlapping it (within 18dp), so books sit
+ * neatly side-by-side while still allowing free placement anywhere else.
+ */
+private fun snapBookNextToNeighbors(
+    rawX: Float,
+    draggedWidth: Float,
+    draggedId: ShelfItemId,
+    shelfItems: List<ShelfItem>,
+    positions: Map<ShelfItemId, Float>,
+    scale: Float,
+    shelfWidthDp: Float,
+    snapThresholdDp: Float = 18f,
+): Float {
+    val maxX = (shelfWidthDp - draggedWidth - 8f).coerceAtLeast(8f)
+    val otherBooks = shelfItems
+        .filterIsInstance<ShelfItem.BookItem>()
+        .filter { it.shelfId != draggedId }
+    if (otherBooks.isEmpty()) return rawX.coerceIn(8f, maxX)
+
+    val gap = 1.5f
+    var bestX = rawX
+    var bestDist = snapThresholdDp
+
+    for (other in otherBooks) {
+        val otherLeft = positions[other.shelfId] ?: continue
+        val otherWidth = estimatedItemWidthDp(other, scale)
+        val otherRight = otherLeft + otherWidth
+
+        val snapRight = (otherRight + gap).coerceIn(8f, maxX)
+        val snapLeft = (otherLeft - draggedWidth - gap).coerceIn(8f, maxX)
+
+        // Check overlap first — if overlapping, push cleanly to the nearest non-overlapping side
+        val overlaps = rawX < otherRight && (rawX + draggedWidth) > otherLeft
+        if (overlaps) {
+            val dLeft = kotlin.math.abs(rawX - snapLeft)
+            val dRight = kotlin.math.abs(rawX - snapRight)
+            return if (dLeft < dRight && otherLeft - draggedWidth - gap >= 8f) snapLeft else snapRight
+        }
+
+        // Magnetic snap when close to either edge
+        val distToRight = kotlin.math.abs(rawX - snapRight)
+        if (distToRight < bestDist) {
+            bestDist = distToRight
+            bestX = snapRight
+        }
+        val distToLeft = kotlin.math.abs(rawX - snapLeft)
+        if (distToLeft < bestDist) {
+            bestDist = distToLeft
+            bestX = snapLeft
+        }
+    }
+    return bestX.coerceIn(8f, maxX)
 }
 
 /** Resolves each shelf item's horizontal X (in dp): keeps saved `offsetXdp >= 0f`, auto-packs new items neatly. */

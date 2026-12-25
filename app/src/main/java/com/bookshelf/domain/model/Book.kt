@@ -14,6 +14,8 @@ data class Book(
     val coverId: Long? = null,
     /** Custom cover image URL or local file path chosen by the user. */
     val coverUrl: String? = null,
+    /** Custom spine photo URL or local file path chosen by the user. */
+    val spineUrl: String? = null,
     val publisher: String? = null,
     val year: Int? = null,
     val pages: Int? = null,

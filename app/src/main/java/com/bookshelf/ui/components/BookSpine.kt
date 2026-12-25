@@ -1,5 +1,8 @@
 package com.bookshelf.ui.components
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,8 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,14 +33,20 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.bookshelf.domain.model.Book
 import com.bookshelf.ui.theme.BookColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /** Open Library cover URL for a cover id, or null when unavailable. */
 private fun coverUrl(coverId: Long?): String? =
@@ -111,6 +122,58 @@ fun BookSpine(
     }
 }
 
+/** In-memory cache of sampled cover-edge colors keyed by cover URL. */
+private val sampledSpineColorCache = ConcurrentHashMap<String, Color>()
+
+/** Samples the left-edge spine color from a book's cover image via Coil. */
+private suspend fun sampleCoverSpineColor(context: Context, coverUrl: String): Color? {
+    sampledSpineColorCache[coverUrl]?.let { return it }
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val loader = ImageLoader(context)
+            val request = ImageRequest.Builder(context)
+                .data(coverUrl)
+                .allowHardware(false)
+                .size(64, 96)
+                .build()
+            val result = loader.execute(request) as? SuccessResult ?: return@runCatching null
+            val bmp = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+            val color = extractSpineColorFromBitmap(bmp)
+            if (color != null) sampledSpineColorCache[coverUrl] = color
+            color
+        }.getOrNull()
+    }
+}
+
+/** Averages pixels along the left strip (spine side) of the cover bitmap. */
+private fun extractSpineColorFromBitmap(bmp: Bitmap): Color? {
+    val w = bmp.width
+    val h = bmp.height
+    if (w <= 0 || h <= 0) return null
+    val sampleW = (w * 0.18f).toInt().coerceAtLeast(2)
+    val startY = (h * 0.12f).toInt()
+    val endY = (h * 0.88f).toInt().coerceAtLeast(startY + 1)
+    var rSum = 0L
+    var gSum = 0L
+    var bSum = 0L
+    var count = 0L
+    for (y in startY until endY step 2) {
+        for (x in 0 until sampleW) {
+            val px = bmp.getPixel(x, y)
+            rSum += (px shr 16) and 0xFF
+            gSum += (px shr 8) and 0xFF
+            bSum += px and 0xFF
+            count++
+        }
+    }
+    if (count == 0L) return null
+    return Color(
+        red = (rSum / count).toInt(),
+        green = (gSum / count).toInt(),
+        blue = (bSum / count).toInt(),
+    )
+}
+
 @Composable
 private fun SpineOnlyBook(
     book: Book,
@@ -119,8 +182,28 @@ private fun SpineOnlyBook(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Books vary in thickness and height with their real page counts.
+    // Books vary in thickness and height with their real physical measurements or page counts.
     val (height, thickness) = spineSize(book, scale)
+    val context = LocalContext.current
+    val customSpineUrl = book.spineUrl?.takeIf { it.isNotBlank() }
+    val coverUrl = book.effectiveCoverUrl
+
+    // Auto-match spine color to the cover image when no custom spine photo is set.
+    var matchedColor by remember(book.id, coverUrl) {
+        mutableStateOf(coverUrl?.let { sampledSpineColorCache[it] } ?: spineColor)
+    }
+    LaunchedEffect(book.id, coverUrl, customSpineUrl) {
+        if (customSpineUrl == null && coverUrl != null) {
+            sampleCoverSpineColor(context, coverUrl)?.let { sampled ->
+                matchedColor = sampled
+            }
+        }
+    }
+    val inkColor = if (matchedColor.luminance() > 0.52f) {
+        Color(0xFF1A1612)
+    } else {
+        Color.White.copy(alpha = 0.95f)
+    }
 
     Box(
         modifier = modifier
@@ -130,15 +213,67 @@ private fun SpineOnlyBook(
             .background(
                 Brush.horizontalGradient(
                     listOf(
-                        spineColor.copy(alpha = 0.75f), // left shade
-                        spineColor,
-                        spineColor.copy(alpha = 0.85f), // right shade (cylinder)
+                        matchedColor.copy(alpha = 0.78f), // left shade
+                        matchedColor,
+                        matchedColor.copy(alpha = 0.85f), // right shade (cylinder)
                     ),
                 ),
             )
             .shadow(2.dp, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp), clip = false)
             .clickable(onClick = onClick),
     ) {
+        if (customSpineUrl != null) {
+            // User-uploaded real spine photo with subtle cylindrical edge shading
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(customSpineUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = book.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0x38000000),
+                                Color.Transparent,
+                                Color(0x28000000),
+                            ),
+                        ),
+                    ),
+            )
+        } else {
+            // Rotated spine title with auto-contrasted ink color
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                SpineText(
+                    text = book.title.uppercase(),
+                    color = inkColor,
+                    fontSize = 10,
+                    modifier = Modifier
+                        .requiredWidth(height - 24.dp)
+                        .wrapContentWidth(Alignment.CenterHorizontally)
+                        .rotate(-90f),
+                )
+            }
+            // Small publisher mark near the foot of the spine
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
+                    .width(8.dp)
+                    .height(8.dp)
+                    .background(inkColor.copy(alpha = 0.25f), RoundedCornerShape(1.dp)),
+            )
+        }
         // Subtle cream page-block peeking at the very top of the spine
         Box(
             modifier = Modifier
@@ -152,34 +287,6 @@ private fun SpineOnlyBook(
                     ),
                     RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
                 ),
-        )
-        // Rotated spine title: force the text wide (single line), then rotate
-        // it 90° so it runs along the spine. requiredWidth ignores the
-        // narrow parent constraint so the text doesn't wrap.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            SpineText(
-                text = book.title.uppercase(),
-                color = Color.White.copy(alpha = 0.92f),
-                fontSize = 10,
-                modifier = Modifier
-                    .requiredWidth(height - 24.dp)
-                    .wrapContentWidth(Alignment.CenterHorizontally)
-                    .rotate(-90f),
-            )
-        }
-        // Small publisher mark near the foot of the spine
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 6.dp)
-                .width(8.dp)
-                .height(8.dp)
-                .background(Color.White.copy(alpha = 0.25f), RoundedCornerShape(1.dp)),
         )
     }
 }

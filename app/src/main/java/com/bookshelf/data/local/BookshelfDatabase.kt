@@ -10,7 +10,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [BookEntity::class, DecorationEntity::class, ReadingSessionEntity::class],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -145,6 +145,13 @@ abstract class BookshelfDatabase : RoomDatabase() {
             }
         }
 
+        /** v10 → v11: custom `spineUrl` photo path on books. */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN spineUrl TEXT")
+            }
+        }
+
         fun create(context: Context): BookshelfDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -161,6 +168,7 @@ abstract class BookshelfDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 .build()
     }

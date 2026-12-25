@@ -93,6 +93,7 @@ fun EditBookDialog(
     var authors by remember(book.id) { mutableStateOf(book.authors.orEmpty()) }
     var isbn by remember(book.id) { mutableStateOf(book.isbn.orEmpty()) }
     var coverUrl by remember(book.id) { mutableStateOf(book.coverUrl.orEmpty()) }
+    var spineUrl by remember(book.id) { mutableStateOf(book.spineUrl.orEmpty()) }
     var pagesText by remember(book.id) { mutableStateOf(book.pages?.toString().orEmpty()) }
     var yearText by remember(book.id) { mutableStateOf(book.year?.toString().orEmpty()) }
     var heightCmText by remember(book.id) { mutableStateOf(book.heightCm?.toString().orEmpty()) }
@@ -109,6 +110,14 @@ fun EditBookDialog(
         uri ?: return@rememberLauncherForActivityResult
         copyCoverImageToStorage(context, uri)?.let { savedPath ->
             coverUrl = savedPath
+        }
+    }
+    val spinePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        copyCoverImageToStorage(context, uri)?.let { savedPath ->
+            spineUrl = savedPath
         }
     }
 
@@ -227,6 +236,63 @@ fun EditBookDialog(
                 }
             }
 
+            // Custom spine photo picker + narrow spine preview
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (spineUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(spineUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Custom spine",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(78.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(78.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(BookColors[(book.id.toInt() and 0x7FFF) % BookColors.size]),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(PillBackground)
+                            .clickable { spinePicker.launch("image/*") }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = if (spineUrl.isBlank()) "Upload spine photo" else "Change spine photo",
+                            color = PillText,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    if (spineUrl.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .clickable { spineUrl = "" }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            Text(text = "Reset", color = ShelfTitle, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+
             EditField(value = title, onValueChange = { title = it }, label = "Title *")
             EditField(value = authors, onValueChange = { authors = it }, label = "Author")
             EditField(value = isbn, onValueChange = { isbn = it }, label = "ISBN")
@@ -338,6 +404,7 @@ fun EditBookDialog(
                                 authors = authors.trim().ifBlank { null },
                                 isbn = normalizedIsbn,
                                 coverUrl = coverUrl.trim().ifBlank { null },
+                                spineUrl = spineUrl.trim().ifBlank { null },
                                 pages = pagesText.toIntOrNull()?.takeIf { it > 0 },
                                 year = yearText.toIntOrNull(),
                                 heightCm = heightCmText.toFloatOrNull()?.takeIf { it > 0f },
