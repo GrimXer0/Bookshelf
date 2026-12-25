@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bookshelf</string>
+    <string name="cancel">Cancel</string>
+    <string name="widget_loading">Loading…</string>
+    <string name="shelf_widget_description">A preview of your bookshelf. Tap to open the app.</string>
+    <string name="now_reading_widget_description">Books you are currently reading, with progress.</string>
+    <string name="cover_widget_description">The cover of your most recent book.</string>
+</resources>
