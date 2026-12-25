@@ -18,7 +18,7 @@ android {
     compileSdkMinor = 1
 
     defaultConfig {
-        applicationId = "com.bookshelf"
+        applicationId = "com.grimxer0.bookshelf"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
